@@ -17,13 +17,17 @@ slice to any other word in the capture.
 
 Both are audio effects (not instruments): put one on a vocal audio track as an
 insert, press **Capture**, play the vocal, press **Stop capture**, then
-**Render WAV**. The WAV lands in `~/Music/Syrup Clone` and can be dragged
-straight from the plug-in window into the Logic arrange window (or imported
-from the folder with the **Show folder** button).
+**Render WAV**. The WAV lands in `~/Music/Syrup Clone` (or the first of
+`~/Documents`, `~/Library/Application Support`, `/Users/Shared`, temp that
+Logic's sandbox lets the plug-in write to) and can be dragged straight from the
+plug-in window into the Logic arrange window. **Show folder** opens the folder
+the last WAV went to.
 
 ## Install from the built zip
 
-1. Download `SyrupClone-macOS.zip` from the latest GitHub Actions run.
+1. Open the latest green run on the
+   [Actions page](https://github.com/tuffchinrecords/syrup-clone/actions) and
+   download the `SyrupClone-macOS` artifact (it is `SyrupClone-macOS.zip`).
 2. Unzip it.
 3. Copy `AU/Syrup Riser Clone.component` and `AU/Syrup Stutter Clone.component`
    to `/Library/Audio/Plug-Ins/Components` (Finder: Shift+Cmd+G).

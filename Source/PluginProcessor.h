@@ -83,6 +83,7 @@ private:
 
     double workingSampleRate = 44100.0;
     juce::String lastRenderedPath;
+    mutable juce::File outputFolder;
 
     void snapshotCapture();
     void autoPlaceStutterStart();

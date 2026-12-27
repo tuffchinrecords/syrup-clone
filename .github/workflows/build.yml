@@ -66,18 +66,28 @@ jobs:
           plutil -p "dist/AU/Syrup Riser Clone.component/Contents/Info.plist" | grep -A 12 -i "AudioComponents" || true
           nm -gU "dist/AU/Syrup Riser Clone.component/Contents/MacOS/Syrup Riser Clone" | grep -i factory || true
 
+          echo "--- Installing the AU for the load checks ---"
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
           cp -R dist/AU/*.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          sudo mkdir -p /Library/Audio/Plug-Ins/Components
+          sudo cp -R dist/AU/*.component /Library/Audio/Plug-Ins/Components/
 
-          echo "--- auval -a (first entries) ---"
-          auval -a 2>&1 | head -20 || true
+          # The audio component registrar caches the plug-in list at startup; restart
+          # it so the freshly installed components are seen.
+          killall -9 audioComponentRegistrar 2>/dev/null || true
+          sleep 5
 
-          echo "--- button-down AU check (riser) ---"
+          echo "--- auval -a: our plug-ins + totals ---"
+          auval -a 2>&1 > /tmp/auval_all.txt || true
+          grep -i -E "syrup|tuff" /tmp/auval_all.txt || echo "(not listed by auval -a)"
+          echo "aufx components listed: $(grep -c '^aufx' /tmp/auval_all.txt)"
+
           clang -O1 -o aucheck tools/aucheck.c -framework AudioToolbox -framework AudioUnit -framework CoreAudio -framework CoreFoundation
           set +e
+          echo "--- AU load check (riser) ---"
           ./aucheck SyrR Tchn
           echo "riser aucheck exit=$?"
-          echo "--- button-down AU check (stutter) ---"
+          echo "--- AU load check (stutter) ---"
           ./aucheck SyrS Tchn
           echo "stutter aucheck exit=$?"
           set -e

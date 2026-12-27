@@ -192,7 +192,29 @@ void SyrupCloneAudioProcessor::autoPlaceStutterStart()
 
 juce::File SyrupCloneAudioProcessor::getOutputFolder() const
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Syrup Clone");
+    if (outputFolder != juce::File())
+        return outputFolder;
+
+    // Logic runs inside the Mac App Store sandbox, so ~/Music can be refused.
+    // Take the friendliest folder that actually accepts a file.
+    juce::Array<juce::File> candidates;
+    candidates.add (juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Syrup Clone"));
+    candidates.add (juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Syrup Clone"));
+    candidates.add (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Syrup Clone"));
+    candidates.add (juce::File ("/Users/Shared/Syrup Clone"));
+    candidates.add (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Syrup Clone"));
+
+    for (auto& candidate : candidates)
+    {
+        if (candidate.createDirectory().wasOk() && candidate.hasWriteAccess())
+        {
+            outputFolder = candidate;
+            return outputFolder;
+        }
+    }
+
+    outputFolder = candidates.getLast();
+    return outputFolder;
 }
 
 juce::String SyrupCloneAudioProcessor::renderToWavFile()
@@ -231,7 +253,7 @@ juce::String SyrupCloneAudioProcessor::renderToWavFile()
     auto file = folder.getChildFile (fileName);
 
     if (! syrup::writeWav24 (rendered, workingSampleRate, file))
-        return "Could not write the WAV. Check that ~/Music is writable.";
+        return "Could not write the WAV to " + folder.getFullPathName();
 
     lastRenderedPath = file.getFullPathName();
     return {};
