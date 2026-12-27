@@ -12,6 +12,9 @@ SyrupCloneAudioProcessor::SyrupCloneAudioProcessor()
 
 void SyrupCloneAudioProcessor::prepareToPlay (double sampleRate, int)
 {
+    if (std::abs (sampleRate - workingSampleRate) > 1.0)
+        capturedAudio.setSize (1, 0);   // a capture made at another rate would play back at the wrong pitch
+
     workingSampleRate = sampleRate;
 
     const int maxLength = (int) (sampleRate * syrup::kMaxCaptureSeconds) + 1;
@@ -19,6 +22,7 @@ void SyrupCloneAudioProcessor::prepareToPlay (double sampleRate, int)
     captureBuffer.clear();
     captureWritePos.store (0);
     capturing.store (false);
+    captureFull.store (false);
 }
 
 bool SyrupCloneAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -58,24 +62,38 @@ void SyrupCloneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         const int maxLength = captureBuffer.getNumSamples();
         int pos = captureWritePos.load();
 
-        for (int i = 0; i < numSamples; ++i)
+        if (maxLength <= 0)
         {
+            capturing.store (false);
+        }
+        else
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                if (pos >= maxLength)
+                {
+                    capturing.store (false);
+                    captureFull.store (true);
+                    break;
+                }
+
+                float sum = 0.0f;
+
+                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                    sum += buffer.getSample (ch, i);
+
+                captureBuffer.setSample (0, pos, sum / (float) numChannels);
+                ++pos;
+            }
+
+            captureWritePos.store (pos);
+
             if (pos >= maxLength)
             {
                 capturing.store (false);
-                break;
+                captureFull.store (true);
             }
-
-            float sum = 0.0f;
-
-            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-                sum += buffer.getSample (ch, i);
-
-            captureBuffer.setSample (0, pos, sum / (float) numChannels);
-            ++pos;
         }
-
-        captureWritePos.store (pos);
     }
 
     audioBlocks.fetch_add (1);
@@ -83,6 +101,10 @@ void SyrupCloneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
 void SyrupCloneAudioProcessor::startCapture()
 {
+    if (captureBuffer.getNumSamples() <= 0)
+        return;   // nothing prepared to record into yet
+
+    captureFull.store (false);
     captureWritePos.store (0);
     capturing.store (true);
 }
@@ -90,6 +112,7 @@ void SyrupCloneAudioProcessor::startCapture()
 void SyrupCloneAudioProcessor::stopCapture()
 {
     const bool wasCapturing = capturing.exchange (false);
+    captureFull.store (false);
 
     if (wasCapturing)
     {
@@ -101,7 +124,24 @@ void SyrupCloneAudioProcessor::stopCapture()
             juce::Thread::sleep (10);
     }
 
-    snapshotCapture();
+    // Only take a new snapshot when there is something that was not snapshotted
+    // yet, so pressing Stop twice never wipes the phrase already captured.
+    if (captureWritePos.load() > 0)
+        snapshotCapture();
+}
+
+void SyrupCloneAudioProcessor::pollCaptureFinished()
+{
+    if (! captureFull.exchange (false))
+        return;
+
+    if (captureWritePos.load() > 0)
+    {
+        // The audio thread stopped writing the moment the buffer filled, so the
+        // data is complete; snapshot it so the render button has something to use.
+        juce::Thread::sleep (5);
+        snapshotCapture();
+    }
 }
 
 double SyrupCloneAudioProcessor::getCapturedSeconds() const noexcept
@@ -119,6 +159,7 @@ void SyrupCloneAudioProcessor::snapshotCapture()
         capturedAudio.copyFrom (0, 0, captureBuffer, 0, 0, length);
 
     captureWritePos.store (0);
+    captureFull.store (false);
 
     // Trim leading and trailing silence so the phrase starts clean.
     if (length > 0)
@@ -206,11 +247,32 @@ juce::File SyrupCloneAudioProcessor::getOutputFolder() const
 
     for (auto& candidate : candidates)
     {
-        if (candidate.createDirectory().wasOk() && candidate.hasWriteAccess())
+        const auto created = candidate.createDirectory();
+
+        if (! created.wasOk() && ! candidate.isDirectory())
+            continue;
+
+        // Real write test: Logic's sandbox can say a folder is writable and then
+        // refuse the file, so try to make and remove a probe file.
+        auto probe = candidate.getChildFile (".syrup_write_test");
+
         {
-            outputFolder = candidate;
-            return outputFolder;
+            std::unique_ptr<juce::FileOutputStream> stream (probe.createOutputStream());
+
+            if (stream == nullptr)
+                continue;
+
+            const bool wrote = stream->write ("ok", 2) == 2;
+            stream->flush();
+            stream.reset();
+            probe.deleteFile();
+
+            if (! wrote)
+                continue;
         }
+
+        outputFolder = candidate;
+        return outputFolder;
     }
 
     outputFolder = candidates.getLast();

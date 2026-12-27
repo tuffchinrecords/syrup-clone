@@ -82,11 +82,7 @@ namespace syrup
         // Work was reversed, so the reverb tail decays over the silence. Reversing
         // again turns that decay into a swell that lands on the first word.
         for (int i = 0; i < outLength; ++i)
-        {
-            const int wIndex   = (silence - outLength) + i;      // position in reversed work
-            const int srcIndex = workLength - 1 - wIndex;
-            out.setSample (0, i, work.getSample (0, srcIndex));
-        }
+            out.setSample (0, i, work.getSample (0, workLength - 1 - i));
 
         fadeEdges (out, (int) (0.005 * sampleRate), (int) (0.004 * sampleRate));
         normalise (out);
@@ -128,11 +124,13 @@ namespace syrup
                 out.setSample (0, dstBase + i, srcIndex < n ? monoSource.getSample (0, srcIndex) : 0.0f);
             }
 
+            // Edges of each repeat are faded after its samples are written, so a
+            // later repeat can never overwrite the fade-in of the one before it.
+            if (r > 0)
+                out.applyGainRamp (0, dstBase, fade, 0.0f, 1.0f);
+
             if (r < reps - 1)
-            {
                 out.applyGainRamp (0, dstBase + sliceLength - fade, fade, 1.0f, 0.0f);
-                out.applyGainRamp (0, dstBase + sliceLength,       fade, 0.0f, 1.0f);
-            }
         }
 
         fadeEdges (out, (int) (0.002 * sampleRate), (int) (0.002 * sampleRate));
@@ -156,7 +154,11 @@ namespace syrup
                                  (unsigned int) buffer.getNumChannels(), 24, metadata, 0));
 
         if (writer == nullptr)
+        {
+            stream.reset();
+            file.deleteFile();
             return false;
+        }
 
         stream.release();   // the writer owns the stream now
 

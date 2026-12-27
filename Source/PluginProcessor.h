@@ -55,6 +55,9 @@ public:
     // --- capture -------------------------------------------------------------
     void startCapture();
     void stopCapture();
+    // Called from the message thread (editor timer): snapshots a capture that
+    // stopped by itself because the capture buffer filled up.
+    void pollCaptureFinished();
     bool isCapturing() const noexcept { return capturing.load(); }
     double getCapturedSeconds() const noexcept;
     double getTempoBpm() const noexcept { return currentBpm.load(); }
@@ -77,6 +80,7 @@ private:
     juce::AudioBuffer<float> capturedAudio;   // snapshot used for rendering
 
     std::atomic<bool> capturing { false };
+    std::atomic<bool> captureFull { false };
     std::atomic<int>  captureWritePos { 0 };
     std::atomic<int>  audioBlocks { 0 };
     std::atomic<float> currentBpm { 120.0f };

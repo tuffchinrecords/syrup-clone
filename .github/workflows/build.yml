@@ -40,7 +40,7 @@ jobs:
             cmake --build build --config Release --parallel 3 --target "$t"
           done
 
-      - name: Sign, check and package
+      - name: Sign and package
         run: |
           set -e
           rm -rf dist
@@ -49,9 +49,6 @@ jobs:
           find build -name "*.component" -exec cp -R {} dist/AU/ \;
           find build -name "*.vst3"      -exec cp -R {} dist/VST3/ \;
           find build -name "*.app"       -exec cp -R {} dist/Standalone/ \;
-
-          echo "--- built bundles ---"
-          ls -R dist
 
           codesign --force --deep --sign - dist/AU/*.component dist/VST3/*.vst3 dist/Standalone/*.app
 
@@ -62,11 +59,17 @@ jobs:
             lipo -archs "$c/Contents/MacOS/"* | grep -q x86_64 || { echo "ERROR: x86_64 slice missing in $c"; exit 1; }
           done
 
-          echo "--- AU metadata ---"
-          plutil -p "dist/AU/Syrup Riser Clone.component/Contents/Info.plist" | grep -A 12 -i "AudioComponents" || true
-          nm -gU "dist/AU/Syrup Riser Clone.component/Contents/MacOS/Syrup Riser Clone" | grep -i factory || true
+          cd dist && zip -r -y ../SyrupClone-macOS.zip . && cd ..
 
-          echo "--- Installing the AU for the load checks ---"
+      - name: Upload plugin bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: SyrupClone-macOS
+          path: SyrupClone-macOS.zip
+
+      - name: Validate the Audio Units
+        run: |
+          set -e
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
           cp -R dist/AU/*.component "$HOME/Library/Audio/Plug-Ins/Components/"
           sudo mkdir -p /Library/Audio/Plug-Ins/Components
@@ -77,30 +80,17 @@ jobs:
           killall -9 audioComponentRegistrar 2>/dev/null || true
           sleep 5
 
-          echo "--- auval -a: our plug-ins + totals ---"
-          auval -a 2>&1 > /tmp/auval_all.txt || true
-          grep -i -E "syrup|tuff" /tmp/auval_all.txt || echo "(not listed by auval -a)"
-          echo "aufx components listed: $(grep -c '^aufx' /tmp/auval_all.txt)"
-
           clang -O1 -o aucheck tools/aucheck.c -framework AudioToolbox -framework AudioUnit -framework CoreAudio -framework CoreFoundation
-          set +e
-          echo "--- AU load check (riser) ---"
+
+          echo "--- load check (riser) ---"
           ./aucheck SyrR Tchn
-          echo "riser aucheck exit=$?"
-          echo "--- AU load check (stutter) ---"
+          echo "--- load check (stutter) ---"
           ./aucheck SyrS Tchn
-          echo "stutter aucheck exit=$?"
-          set -e
 
-          echo "--- auval (riser, informational) ---"
-          auval -v aufx SyrR Tchn || true
-          echo "--- auval (stutter, informational) ---"
-          auval -v aufx SyrS Tchn || true
+          echo "--- auval (riser) ---"
+          auval -v aufx SyrR Tchn | tee /tmp/auval_riser.txt
+          grep -q "AU VALIDATION SUCCEEDED" /tmp/auval_riser.txt
 
-          cd dist && zip -r -y ../SyrupClone-macOS.zip . && cd ..
-
-      - name: Upload plugin bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: SyrupClone-macOS
-          path: SyrupClone-macOS.zip
+          echo "--- auval (stutter) ---"
+          auval -v aufx SyrS Tchn | tee /tmp/auval_stutter.txt
+          grep -q "AU VALIDATION SUCCEEDED" /tmp/auval_stutter.txt

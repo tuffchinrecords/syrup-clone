@@ -56,6 +56,7 @@ private:
     juce::Rectangle<int> headerArea, captionA, captionB, captionRotary;
     int seenCaptureGeneration = 0;
     int seenStateGeneration = 0;
+    bool wasCapturing = false;
     juce::String notice;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SyrupCloneAudioProcessorEditor)

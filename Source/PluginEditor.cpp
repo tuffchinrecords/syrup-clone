@@ -142,6 +142,7 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
     addAndMakeVisible (revealButton);
 
     statusLabel.setFont (bodyFont());
+    statusLabel.setMinimumHorizontalScale (0.75f);
     statusLabel.setJustificationType (juce::Justification::centredLeft);
     statusLabel.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (statusLabel);
@@ -167,6 +168,7 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
 #else
     boxA.addItemList (syrup::stutterGridNames, 1);
     boxB.addItemList (syrup::stutterRepeatNames, 1);
+    boxB.setVisible (true);
 #endif
 
     boxA.onChange = [this]
@@ -237,14 +239,6 @@ void SyrupCloneAudioProcessorEditor::paint (juce::Graphics& g)
     if (SYRUP_MODE == 1)
         g.drawText ("REPEATS", captionB, juce::Justification::centredLeft, true);
 
-    if (notice.isNotEmpty())
-    {
-        g.setColour (juce::Colour (0xffffb4c8));
-        g.setFont (captionFont());
-        g.drawText (notice, statusLabel.getBounds().withTrimmedTop (22),
-                    juce::Justification::centredLeft, true);
-    }
-
     g.setColour (juce::Colour (0x22ffffff));
     g.drawRoundedRectangle (juce::Rectangle<float> (0.75f, 0.75f, (float) getWidth() - 1.5f, (float) getHeight() - 1.5f),
                             14.0f, 1.0f);
@@ -291,6 +285,8 @@ void SyrupCloneAudioProcessorEditor::resized()
 
 void SyrupCloneAudioProcessorEditor::timerCallback()
 {
+    proc.pollCaptureFinished();
+
     updateStatusText();
 
     const int captureGen = proc.captureGeneration.load();
@@ -314,25 +310,44 @@ void SyrupCloneAudioProcessorEditor::timerCallback()
         updateStatusText();
     }
 
-    if (proc.isCapturing())
+    const bool capturingNow = proc.isCapturing();
+
+    if (capturingNow != wasCapturing)
     {
-        captureButton.setButtonText ("Stop capture  -  recording input");
-        captureButton.setColour (juce::TextButton::buttonColourId, kAccentHot);
-    }
-    else
-    {
-        captureButton.setButtonText ("Capture");
-        captureButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff5b21b6));
+        wasCapturing = capturingNow;
+
+        if (capturingNow)
+        {
+            notice.clear();
+            captureButton.setButtonText ("Stop capture  -  recording input");
+            captureButton.setColour (juce::TextButton::buttonColourId, kAccentHot);
+        }
+        else
+        {
+            captureButton.setButtonText ("Capture");
+            captureButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff5b21b6));
+        }
+
+        updateStatusText();
     }
 }
 
 void SyrupCloneAudioProcessorEditor::updateStatusText()
 {
+    if (notice.isNotEmpty())
+    {
+        statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffffb4c8));
+        statusLabel.setText (notice, juce::dontSendNotification);
+        return;
+    }
+
+    statusLabel.setColour (juce::Label::textColourId, kTextSoft);
+
     const int bpm = (int) std::lround (proc.getTempoBpm());
 
     if (proc.isCapturing())
     {
-        statusLabel.setText ("Capturing input... play the vocal in Logic, then press Stop",
+        statusLabel.setText ("Capturing input... play the vocal, then press Stop",
                              juce::dontSendNotification);
         return;
     }
@@ -343,18 +358,38 @@ void SyrupCloneAudioProcessorEditor::updateStatusText()
         statusLabel.setText ("Captured " + juce::String (seconds, 1) + " s  -  " + juce::String (bpm) + " BPM",
                              juce::dontSendNotification);
     else
-        statusLabel.setText ("Ready  -  " + juce::String (bpm) + " BPM  -  press Capture, play the vocal, press Stop",
+        statusLabel.setText ("Ready  -  " + juce::String (bpm) + " BPM  -  Capture, play the vocal, Stop",
                              juce::dontSendNotification);
 }
 
 void SyrupCloneAudioProcessorEditor::capturePressed()
 {
+    proc.pollCaptureFinished();
+    notice.clear();
+
     if (proc.isCapturing())
+    {
         proc.stopCapture();
+    }
     else
     {
-        notice.clear();
         proc.startCapture();
+
+        if (! proc.isCapturing())
+            notice = "Audio is not running yet - start Logic's playback, then press Capture.";
+    }
+
+    wasCapturing = proc.isCapturing();
+
+    if (wasCapturing)
+    {
+        captureButton.setButtonText ("Stop capture  -  recording input");
+        captureButton.setColour (juce::TextButton::buttonColourId, kAccentHot);
+    }
+    else
+    {
+        captureButton.setButtonText ("Capture");
+        captureButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff5b21b6));
     }
 
     updateStatusText();
@@ -363,6 +398,7 @@ void SyrupCloneAudioProcessorEditor::capturePressed()
 
 void SyrupCloneAudioProcessorEditor::renderPressed()
 {
+    proc.pollCaptureFinished();
     notice = proc.renderToWavFile();
     updateStatusText();
     chip->repaint();
