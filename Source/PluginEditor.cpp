@@ -137,6 +137,10 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
     renderButton.onClick = [this] { renderPressed(); };
     addAndMakeVisible (renderButton);
 
+    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2b1638));
+    playButton.onClick = [this] { playPressed(); };
+    addAndMakeVisible (playButton);
+
     revealButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2b1638));
     revealButton.onClick = [this] { revealPressed(); };
     addAndMakeVisible (revealButton);
@@ -189,7 +193,7 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
     syncControlsFromProcessor();
     updateStatusText();
 
-    setSize (400, 416);
+    setSize (400, 488);
     startTimerHz (20);
 }
 
@@ -239,6 +243,37 @@ void SyrupCloneAudioProcessorEditor::paint (juce::Graphics& g)
     if (SYRUP_MODE == 1)
         g.drawText ("REPEATS", captionB, juce::Justification::centredLeft, true);
 
+    // audition progress: thin bar plus the current position
+    {
+        auto area = progressArea;
+        auto bar = area.removeFromTop (6);
+
+        g.setColour (juce::Colour (0x33ffffff));
+        g.fillRoundedRectangle (bar.toFloat(), 3.0f);
+
+        const double elapsed = proc.getPreviewElapsedSeconds();
+        const double total = proc.getPreviewLengthSeconds();
+
+        if (proc.hasPreview() && total > 0.0)
+        {
+            const float fraction = (float) juce::jlimit (0.0, 1.0, elapsed / total);
+
+            if (fraction > 0.0f)
+            {
+                const float width = juce::jmax (6.0f, bar.toFloat().getWidth() * fraction);
+                g.setColour (kAccentHot);
+                g.fillRoundedRectangle (bar.toFloat().withWidth (width), 3.0f);
+            }
+        }
+
+        g.setColour (kTextSoft.withAlpha (0.85f));
+        g.setFont (captionFont());
+        g.drawText (proc.hasPreview()
+                        ? juce::String (elapsed, 2) + " s  /  " + juce::String (total, 2) + " s"
+                        : juce::String ("No render yet"),
+                    area.withTrimmedTop (3), juce::Justification::centredLeft, true);
+    }
+
     g.setColour (juce::Colour (0x22ffffff));
     g.drawRoundedRectangle (juce::Rectangle<float> (0.75f, 0.75f, (float) getWidth() - 1.5f, (float) getHeight() - 1.5f),
                             14.0f, 1.0f);
@@ -275,7 +310,13 @@ void SyrupCloneAudioProcessorEditor::resized()
 
     area.removeFromTop (10);
     renderButton.setBounds (area.removeFromTop (42));
-    area.removeFromTop (10);
+    area.removeFromTop (8);
+
+    playButton.setBounds (area.removeFromTop (34));
+    area.removeFromTop (6);
+
+    progressArea = area.removeFromTop (24);
+    area.removeFromTop (6);
 
     auto bottom = area.removeFromTop (46);
     revealButton.setBounds (bottom.removeFromRight (92).withTrimmedTop (6).withTrimmedBottom (6));
@@ -330,6 +371,11 @@ void SyrupCloneAudioProcessorEditor::timerCallback()
 
         updateStatusText();
     }
+
+    if (proc.isPreviewPlaying() != previewWasPlaying)
+        refreshPlayButton();
+    else if (proc.isPreviewPlaying())
+        repaint (progressArea);
 }
 
 void SyrupCloneAudioProcessorEditor::updateStatusText()
@@ -400,9 +446,52 @@ void SyrupCloneAudioProcessorEditor::renderPressed()
 {
     proc.pollCaptureFinished();
     notice = proc.renderToWavFile();
+    refreshPlayButton();
     updateStatusText();
     chip->repaint();
     repaint();
+}
+
+void SyrupCloneAudioProcessorEditor::playPressed()
+{
+    if (proc.isPreviewPlaying())
+    {
+        proc.stopPreview();
+    }
+    else
+    {
+        if (! proc.hasPreview())
+        {
+            notice = "Press Render WAV first, then Play.";
+            updateStatusText();
+            return;
+        }
+
+        notice.clear();
+        proc.startPreview();
+    }
+
+    refreshPlayButton();
+    updateStatusText();
+}
+
+void SyrupCloneAudioProcessorEditor::refreshPlayButton()
+{
+    const bool playing = proc.isPreviewPlaying();
+    previewWasPlaying = playing;
+
+    if (playing)
+    {
+        playButton.setButtonText ("Stop");
+        playButton.setColour (juce::TextButton::buttonColourId, kAccentHot);
+    }
+    else
+    {
+        playButton.setButtonText ("Play");
+        playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2b1638));
+    }
+
+    repaint (progressArea);
 }
 
 void SyrupCloneAudioProcessorEditor::revealPressed()

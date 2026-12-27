@@ -17,7 +17,9 @@ slice to any other word in the capture.
 
 Both are audio effects (not instruments): put one on a vocal audio track as an
 insert, press **Capture**, play the vocal, press **Stop capture**, then
-**Render WAV**. The WAV lands in `~/Music/Syrup Clone` (or the first of
+**Render WAV**. Press **Play** under it to audition the clip through the
+plug-in before dragging — it stops at the end, and silences the moment Logic's
+transport starts. The WAV lands in `~/Music/Syrup Clone` (or the first of
 `~/Documents`, `~/Library/Application Support`, `/Users/Shared`, temp that
 Logic's sandbox lets the plug-in write to) and can be dragged straight from the
 plug-in window into the Logic arrange window. **Show folder** opens the folder

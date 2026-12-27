@@ -13,7 +13,13 @@ SyrupCloneAudioProcessor::SyrupCloneAudioProcessor()
 void SyrupCloneAudioProcessor::prepareToPlay (double sampleRate, int)
 {
     if (std::abs (sampleRate - workingSampleRate) > 1.0)
+    {
         capturedAudio.setSize (1, 0);   // a capture made at another rate would play back at the wrong pitch
+
+        previewPlaying.store (false);
+        previewPos.store (0);
+        previewLength.store (0);
+    }
 
     workingSampleRate = sampleRate;
 
@@ -41,10 +47,14 @@ void SyrupCloneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     juce::ScopedNoDenormals noDenormals;
 
     // Keep the host tempo up to date for the grid-locked render.
+    bool hostIsPlaying = false;
+
     if (auto* playHead = getPlayHead())
     {
         if (auto position = playHead->getPosition())
         {
+            hostIsPlaying = position->getIsPlaying();
+
             if (auto bpm = position->getBpm())
             {
                 const float value = (float) *bpm;
@@ -96,7 +106,78 @@ void SyrupCloneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         }
     }
 
+    // Audition: play the last render over the output while the host transport is
+    // stopped. It is muted the moment the transport starts.
+    if (previewPlaying.load())
+    {
+        if (hostIsPlaying)
+        {
+            previewPlaying.store (false);
+            previewPos.store (0);
+        }
+        else
+        {
+            const int length = previewLength.load();
+            int pos = previewPos.load();
+
+            if (length <= 0)
+            {
+                previewPlaying.store (false);
+                previewPos.store (0);
+            }
+            else
+            {
+                const int numSamples = buffer.getNumSamples();
+                const int numChannels = buffer.getNumChannels();
+
+                for (int i = 0; i < numSamples && pos < length; ++i, ++pos)
+                {
+                    const float value = previewBuffer.getSample (0, pos);
+
+                    for (int ch = 0; ch < numChannels; ++ch)
+                        buffer.addSample (ch, i, value);
+                }
+
+                if (pos >= length)
+                {
+                    previewPlaying.store (false);
+                    previewPos.store (0);
+                }
+                else
+                {
+                    previewPos.store (pos);
+                }
+            }
+        }
+    }
+
     audioBlocks.fetch_add (1);
+}
+
+void SyrupCloneAudioProcessor::startPreview()
+{
+    if (previewLength.load() <= 0)
+        return;
+
+    // Mixing in happens after the capture block, so the preview is never recorded.
+    previewPos.store (0);
+    previewPlaying.store (true);
+}
+
+void SyrupCloneAudioProcessor::stopPreview()
+{
+    previewPlaying.store (false);
+    previewPos.store (0);
+}
+
+double SyrupCloneAudioProcessor::getPreviewElapsedSeconds() const noexcept
+{
+    return (double) previewPos.load() / juce::jmax (1.0, workingSampleRate);
+}
+
+double SyrupCloneAudioProcessor::getPreviewLengthSeconds() const noexcept
+{
+    return (double) previewLength.load() / juce::jmax (1.0, workingSampleRate);
 }
 
 void SyrupCloneAudioProcessor::startCapture()
@@ -318,6 +399,21 @@ juce::String SyrupCloneAudioProcessor::renderToWavFile()
         return "Could not write the WAV to " + folder.getFullPathName();
 
     lastRenderedPath = file.getFullPathName();
+
+    // Hand the fresh render to the audition player. Wait for a couple of blocks
+    // after stopping so the audio thread is not reading the old buffer.
+    previewPlaying.store (false);
+    previewPos.store (0);
+    previewLength.store (0);
+
+    const int blocksAtRender = audioBlocks.load();
+
+    for (int i = 0; i < 40 && audioBlocks.load() < blocksAtRender + 2; ++i)
+        juce::Thread::sleep (5);
+
+    previewBuffer.makeCopyOf (rendered, true);
+    previewLength.store (previewBuffer.getNumSamples());
+
     return {};
 }
 

@@ -41,22 +41,26 @@ private:
     void capturePressed();
     void renderPressed();
     void revealPressed();
+    void playPressed();
+    void refreshPlayButton();
 
     SyrupCloneAudioProcessor& proc;
     SyrupLNF lnf;
 
     juce::TextButton captureButton { "Capture" };
     juce::TextButton renderButton { "Render WAV" };
+    juce::TextButton playButton { "Play" };
     juce::TextButton revealButton { "Show folder" };
     juce::Label statusLabel;
     juce::ComboBox boxA, boxB;
     juce::Slider rotaryA;
     std::unique_ptr<FileChip> chip;
 
-    juce::Rectangle<int> headerArea, captionA, captionB, captionRotary;
+    juce::Rectangle<int> headerArea, captionA, captionB, captionRotary, progressArea;
     int seenCaptureGeneration = 0;
     int seenStateGeneration = 0;
     bool wasCapturing = false;
+    bool previewWasPlaying = false;
     juce::String notice;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SyrupCloneAudioProcessorEditor)

@@ -68,6 +68,15 @@ public:
     juce::File getOutputFolder() const;
     juce::String getLastRenderedPath() const { return lastRenderedPath; }
 
+    // --- audition ------------------------------------------------------------
+    // Plays the last rendered clip out through the plug-in's output.
+    void startPreview();
+    void stopPreview();
+    bool isPreviewPlaying() const noexcept { return previewPlaying.load(); }
+    bool hasPreview() const noexcept { return previewLength.load() > 0; }
+    double getPreviewElapsedSeconds() const noexcept;
+    double getPreviewLengthSeconds() const noexcept;
+
     // --- parameters (message thread) ----------------------------------------
     std::atomic<int>   choiceA { SYRUP_MODE == 0 ? 4 : 0 };   // riser: length, stutter: grid
     std::atomic<int>   choiceB { 2 };                         // stutter: repeats
@@ -78,12 +87,17 @@ public:
 private:
     juce::AudioBuffer<float> captureBuffer;   // written by the audio thread
     juce::AudioBuffer<float> capturedAudio;   // snapshot used for rendering
+    juce::AudioBuffer<float> previewBuffer;   // last render, played for audition
 
     std::atomic<bool> capturing { false };
     std::atomic<bool> captureFull { false };
     std::atomic<int>  captureWritePos { 0 };
     std::atomic<int>  audioBlocks { 0 };
     std::atomic<float> currentBpm { 120.0f };
+
+    std::atomic<bool> previewPlaying { false };
+    std::atomic<int>  previewPos { 0 };
+    std::atomic<int>  previewLength { 0 };
 
     double workingSampleRate = 44100.0;
     juce::String lastRenderedPath;
