@@ -1,0 +1,78 @@
+name: Build macOS plugins
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE source
+        uses: actions/cache@v4
+        with:
+          path: JUCE
+          key: juce-8.0.12
+
+      - name: Fetch JUCE
+        run: |
+          if [ ! -f JUCE/CMakeLists.txt ]; then
+            rm -rf JUCE
+            git clone --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git JUCE
+          fi
+
+      - name: Configure
+        run: |
+          cmake -B build -G Xcode \
+            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+            -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/JUCE"
+
+      - name: Build
+        run: |
+          set -e
+          for t in SyrupRiser_AU SyrupRiser_VST3 SyrupRiser_Standalone \
+                   SyrupStutter_AU SyrupStutter_VST3 SyrupStutter_Standalone; do
+            echo "=== building $t ==="
+            cmake --build build --config Release --parallel 3 --target "$t"
+          done
+
+      - name: Sign, check and package
+        run: |
+          set -e
+          rm -rf dist
+          mkdir -p dist/AU dist/VST3 dist/Standalone
+
+          find build -name "*.component" -exec cp -R {} dist/AU/ \;
+          find build -name "*.vst3"      -exec cp -R {} dist/VST3/ \;
+          find build -name "*.app"       -exec cp -R {} dist/Standalone/ \;
+
+          echo "--- built bundles ---"
+          ls -R dist
+
+          codesign --force --deep --sign - dist/AU/*.component dist/VST3/*.vst3 dist/Standalone/*.app
+
+          echo "--- AU binary architectures ---"
+          for c in dist/AU/*.component; do
+            echo "$c"
+            lipo -archs "$c/Contents/MacOS/"*
+            lipo -archs "$c/Contents/MacOS/"* | grep -q x86_64 || { echo "ERROR: x86_64 slice missing in $c"; exit 1; }
+          done
+
+          echo "--- AU validation (riser) ---"
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R dist/AU/*.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          auval -v aufx SyrR Tchn || true
+          echo "--- AU validation (stutter) ---"
+          auval -v aufx SyrS Tchn || true
+
+          cd dist && zip -r -y ../SyrupClone-macOS.zip . && cd ..
+
+      - name: Upload plugin bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: SyrupClone-macOS
+          path: SyrupClone-macOS.zip

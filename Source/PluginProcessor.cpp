@@ -1,0 +1,273 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "Dsp.h"
+#include <cmath>
+
+SyrupCloneAudioProcessor::SyrupCloneAudioProcessor()
+    : AudioProcessor (BusesProperties()
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+}
+
+void SyrupCloneAudioProcessor::prepareToPlay (double sampleRate, int)
+{
+    workingSampleRate = sampleRate;
+
+    const int maxLength = (int) (sampleRate * syrup::kMaxCaptureSeconds) + 1;
+    captureBuffer.setSize (1, maxLength, false, true, false);
+    captureBuffer.clear();
+    captureWritePos.store (0);
+    capturing.store (false);
+}
+
+bool SyrupCloneAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in  = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+
+    if (in != out)
+        return false;
+
+    return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
+}
+
+void SyrupCloneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    // Keep the host tempo up to date for the grid-locked render.
+    if (auto* playHead = getPlayHead())
+    {
+        if (auto position = playHead->getPosition())
+        {
+            if (auto bpm = position->getBpm())
+            {
+                const float value = (float) *bpm;
+
+                if (value > 20.0f && value < 400.0f)
+                    currentBpm.store (value);
+            }
+        }
+    }
+
+    if (capturing.load())
+    {
+        const int numSamples = buffer.getNumSamples();
+        const int numChannels = juce::jmax (1, buffer.getNumChannels());
+        const int maxLength = captureBuffer.getNumSamples();
+        int pos = captureWritePos.load();
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (pos >= maxLength)
+            {
+                capturing.store (false);
+                break;
+            }
+
+            float sum = 0.0f;
+
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                sum += buffer.getSample (ch, i);
+
+            captureBuffer.setSample (0, pos, sum / (float) numChannels);
+            ++pos;
+        }
+
+        captureWritePos.store (pos);
+    }
+
+    audioBlocks.fetch_add (1);
+}
+
+void SyrupCloneAudioProcessor::startCapture()
+{
+    captureWritePos.store (0);
+    capturing.store (true);
+}
+
+void SyrupCloneAudioProcessor::stopCapture()
+{
+    const bool wasCapturing = capturing.exchange (false);
+
+    if (wasCapturing)
+    {
+        // Give the audio thread time to pass through a block or two so nothing is
+        // half-written while we take the snapshot.
+        const int blocksAtStop = audioBlocks.load();
+
+        for (int i = 0; i < 40 && audioBlocks.load() < blocksAtStop + 2; ++i)
+            juce::Thread::sleep (10);
+    }
+
+    snapshotCapture();
+}
+
+double SyrupCloneAudioProcessor::getCapturedSeconds() const noexcept
+{
+    return (double) capturedAudio.getNumSamples() / juce::jmax (1.0, workingSampleRate);
+}
+
+void SyrupCloneAudioProcessor::snapshotCapture()
+{
+    const int length = juce::jlimit (0, captureBuffer.getNumSamples(), captureWritePos.load());
+    capturedAudio.setSize (1, length);
+    capturedAudio.clear();
+
+    if (length > 0)
+        capturedAudio.copyFrom (0, 0, captureBuffer, 0, 0, length);
+
+    captureWritePos.store (0);
+
+    // Trim leading and trailing silence so the phrase starts clean.
+    if (length > 0)
+    {
+        const float threshold = juce::jmax (1.0e-4f, capturedAudio.getMagnitude (0, length) * 0.01f);
+        const int margin = (int) (0.005 * workingSampleRate);
+        int first = 0;
+        int last = length - 1;
+
+        while (first < last && std::abs (capturedAudio.getSample (0, first)) < threshold)
+            ++first;
+
+        while (last > first && std::abs (capturedAudio.getSample (0, last)) < threshold)
+            --last;
+
+        if (last > first)
+        {
+            first = juce::jmax (0, first - margin);
+            last  = juce::jmin (length - 1, last + margin);
+            capturedAudio = juce::AudioBuffer<float> (1, last - first + 1);
+            capturedAudio.copyFrom (0, 0, captureBuffer, 0, first, last - first + 1);
+        }
+    }
+
+    if (capturedAudio.getNumSamples() > 0)
+        autoPlaceStutterStart();
+
+    captureGeneration.fetch_add (1);
+}
+
+void SyrupCloneAudioProcessor::autoPlaceStutterStart()
+{
+#if SYRUP_MODE == 1
+    const int n = capturedAudio.getNumSamples();
+    const double beats = (choiceA.load() <= 0 ? 0.25 : 0.5);
+    const int slice = juce::jmax (1, (int) std::llround (beats * 60.0 / juce::jlimit (40.0, 240.0, (double) currentBpm.load()) * workingSampleRate));
+
+    if (n <= slice)
+    {
+        rotary.store (0.0f);
+        return;
+    }
+
+    const int maxStart = n - slice;
+    const int step = juce::jmax (1, slice / 4);
+    int bestStart = 0;
+    double bestEnergy = -1.0;
+
+    for (int start = 0; start <= maxStart; start += step)
+    {
+        double sum = 0.0;
+
+        for (int i = 0; i < slice; ++i)
+        {
+            const double v = capturedAudio.getSample (0, start + i);
+            sum += v * v;
+        }
+
+        if (sum > bestEnergy)
+        {
+            bestEnergy = sum;
+            bestStart = start;
+        }
+    }
+
+    rotary.store ((float) bestStart / (float) maxStart);
+#else
+    juce::ignoreUnused (workingSampleRate);
+#endif
+}
+
+juce::File SyrupCloneAudioProcessor::getOutputFolder() const
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Syrup Clone");
+}
+
+juce::String SyrupCloneAudioProcessor::renderToWavFile()
+{
+    if (capturedAudio.getNumSamples() < (int) (0.05 * workingSampleRate))
+        return "Nothing captured yet. Press Capture, play your vocal, then press Stop.";
+
+    const double bpm = juce::jlimit (40.0, 240.0, (double) currentBpm.load());
+    const int bpmRounded = (int) std::llround (bpm);
+
+    juce::AudioBuffer<float> rendered;
+    juce::String fileName;
+
+#if SYRUP_MODE == 0
+    const int lengthIndex = juce::jlimit (0, 6, choiceA.load());
+    rendered = syrup::makeRiser (capturedAudio, workingSampleRate, bpm,
+                                 syrup::riserLengthBeats[lengthIndex], rotary.load());
+    fileName = "SyrupRiser_" + juce::String (bpmRounded) + "bpm_"
+                 + juce::String (syrup::riserLengthNames[lengthIndex]).replaceCharacter ('/', '-') + ".wav";
+#else
+    const int gridIndex = juce::jlimit (0, 1, choiceA.load());
+    const int repeatIndex = juce::jlimit (0, 3, choiceB.load());
+    rendered = syrup::makeStutter (capturedAudio, workingSampleRate, bpm,
+                                   gridIndex, syrup::stutterRepeatValues[repeatIndex], rotary.load());
+    fileName = "SyrupStutter_" + juce::String (bpmRounded) + "bpm_"
+                 + juce::String (syrup::stutterGridNames[gridIndex]).replaceCharacter ('/', '-') + "_x"
+                 + syrup::stutterRepeatNames[repeatIndex] + ".wav";
+#endif
+
+    if (rendered.getNumSamples() <= 0)
+        return "The capture was too short to render.";
+
+    auto folder = getOutputFolder();
+    folder.createDirectory();
+
+    auto file = folder.getChildFile (fileName);
+
+    if (! syrup::writeWav24 (rendered, workingSampleRate, file))
+        return "Could not write the WAV. Check that ~/Music is writable.";
+
+    lastRenderedPath = file.getFullPathName();
+    return {};
+}
+
+void SyrupCloneAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    juce::XmlElement xml ("SyrupCloneState");
+    xml.setAttribute ("choiceA", choiceA.load());
+    xml.setAttribute ("choiceB", choiceB.load());
+    xml.setAttribute ("rotary", (double) rotary.load());
+
+    juce::MemoryOutputStream stream (destData, false);
+    xml.writeTo (stream);
+}
+
+void SyrupCloneAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    auto xml = juce::parseXML (juce::String::fromUTF8 ((const char*) data, sizeInBytes));
+
+    if (xml == nullptr || ! xml->hasTagName ("SyrupCloneState"))
+        return;
+
+    choiceA.store (juce::jlimit (0, 6, xml->getIntAttribute ("choiceA", choiceA.load())));
+    choiceB.store (juce::jlimit (0, 3, xml->getIntAttribute ("choiceB", choiceB.load())));
+    rotary.store (juce::jlimit (0.0f, 1.0f, (float) xml->getDoubleAttribute ("rotary", rotary.load())));
+
+    stateGeneration.fetch_add (1);
+}
+
+juce::AudioProcessorEditor* SyrupCloneAudioProcessor::createEditor()
+{
+    return new SyrupCloneAudioProcessorEditor (*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new SyrupCloneAudioProcessor();
+}

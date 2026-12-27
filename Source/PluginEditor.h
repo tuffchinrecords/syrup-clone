@@ -1,0 +1,62 @@
+#pragma once
+
+#include "PluginProcessor.h"
+
+class SyrupLNF final : public juce::LookAndFeel_V4
+{
+public:
+    SyrupLNF();
+
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
+                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
+                           juce::Slider& slider) override;
+};
+
+class SyrupCloneAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                             private juce::Timer
+{
+public:
+    explicit SyrupCloneAudioProcessorEditor (SyrupCloneAudioProcessor&);
+    ~SyrupCloneAudioProcessorEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    class FileChip final : public juce::Component
+    {
+    public:
+        explicit FileChip (SyrupCloneAudioProcessorEditor& ownerRef) : owner (ownerRef) {}
+
+        void paint (juce::Graphics&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+
+    private:
+        SyrupCloneAudioProcessorEditor& owner;
+    };
+
+    void timerCallback() override;
+    void updateStatusText();
+    void syncControlsFromProcessor();
+    void capturePressed();
+    void renderPressed();
+    void revealPressed();
+
+    SyrupCloneAudioProcessor& proc;
+    SyrupLNF lnf;
+
+    juce::TextButton captureButton { "Capture" };
+    juce::TextButton renderButton { "Render WAV" };
+    juce::TextButton revealButton { "Show folder" };
+    juce::Label statusLabel;
+    juce::ComboBox boxA, boxB;
+    juce::Slider rotaryA;
+    std::unique_ptr<FileChip> chip;
+
+    juce::Rectangle<int> headerArea, captionA, captionB, captionRotary;
+    int seenCaptureGeneration = 0;
+    int seenStateGeneration = 0;
+    juce::String notice;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SyrupCloneAudioProcessorEditor)
+};
