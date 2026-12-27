@@ -62,11 +62,29 @@ jobs:
             lipo -archs "$c/Contents/MacOS/"* | grep -q x86_64 || { echo "ERROR: x86_64 slice missing in $c"; exit 1; }
           done
 
-          echo "--- AU validation (riser) ---"
+          echo "--- AU metadata ---"
+          plutil -p "dist/AU/Syrup Riser Clone.component/Contents/Info.plist" | grep -A 12 -i "AudioComponents" || true
+          nm -gU "dist/AU/Syrup Riser Clone.component/Contents/MacOS/Syrup Riser Clone" | grep -i factory || true
+
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
           cp -R dist/AU/*.component "$HOME/Library/Audio/Plug-Ins/Components/"
+
+          echo "--- auval -a (first entries) ---"
+          auval -a 2>&1 | head -20 || true
+
+          echo "--- button-down AU check (riser) ---"
+          clang -O1 -o aucheck tools/aucheck.c -framework AudioToolbox -framework AudioUnit -framework CoreAudio -framework CoreFoundation
+          set +e
+          ./aucheck SyrR Tchn
+          echo "riser aucheck exit=$?"
+          echo "--- button-down AU check (stutter) ---"
+          ./aucheck SyrS Tchn
+          echo "stutter aucheck exit=$?"
+          set -e
+
+          echo "--- auval (riser, informational) ---"
           auval -v aufx SyrR Tchn || true
-          echo "--- AU validation (stutter) ---"
+          echo "--- auval (stutter, informational) ---"
           auval -v aufx SyrS Tchn || true
 
           cd dist && zip -r -y ../SyrupClone-macOS.zip . && cd ..
