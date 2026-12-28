@@ -68,6 +68,10 @@ public:
     juce::File getOutputFolder() const;
     juce::String getLastRenderedPath() const { return lastRenderedPath; }
 
+    // --- waveform / slice (message thread) ------------------------------------
+    const juce::AudioBuffer<float>& getCapturedAudio() const noexcept { return capturedAudio; }
+    int getSliceLengthSamples() const noexcept;
+
     // --- audition ------------------------------------------------------------
     // Plays the last rendered clip out through the plug-in's output.
     void startPreview();

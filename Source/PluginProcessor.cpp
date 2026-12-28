@@ -230,6 +230,17 @@ double SyrupCloneAudioProcessor::getCapturedSeconds() const noexcept
     return (double) capturedAudio.getNumSamples() / juce::jmax (1.0, workingSampleRate);
 }
 
+int SyrupCloneAudioProcessor::getSliceLengthSamples() const noexcept
+{
+#if SYRUP_MODE == 1
+    const double beats = (choiceA.load() <= 0 ? 0.25 : 0.5);   // 1/16 or 1/8, same as makeStutter
+    const double bpm = juce::jlimit (40.0, 240.0, (double) currentBpm.load());
+    return juce::jmax (1, (int) std::llround (beats * 60.0 / bpm * workingSampleRate));
+#else
+    return 0;
+#endif
+}
+
 void SyrupCloneAudioProcessor::snapshotCapture()
 {
     const int length = juce::jlimit (0, captureBuffer.getNumSamples(), captureWritePos.load());

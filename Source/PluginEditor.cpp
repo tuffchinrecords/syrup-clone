@@ -121,6 +121,121 @@ void SyrupCloneAudioProcessorEditor::FileChip::mouseDrag (const juce::MouseEvent
     }
 }
 
+#if SYRUP_MODE == 1
+//==============================================================================
+void SyrupCloneAudioProcessorEditor::Waveform::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff22102f));
+    g.fillRoundedRectangle (bounds, 8.0f);
+    g.setColour (juce::Colour (0x22ffffff));
+    g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, 1.0f);
+
+    const auto& audio = owner.proc.getCapturedAudio();
+    const int n = audio.getNumSamples();
+
+    if (n <= 0)
+    {
+        g.setColour (kTextSoft.withAlpha (0.6f));
+        g.setFont (captionFont());
+        g.drawText ("Capture a vocal to see its waveform here",
+                    getLocalBounds(), juce::Justification::centred, true);
+        return;
+    }
+
+    const auto inner = bounds.reduced (6.0f, 8.0f);
+    const int slice = owner.proc.getSliceLengthSamples();
+    const int maxStart = juce::jmax (0, n - slice);
+    const float startNorm = juce::jlimit (0.0f, 1.0f, owner.proc.rotary.load());
+    const int startSample = (int) std::lround (startNorm * (float) maxStart);
+    const int endSample = juce::jmin (startSample + slice, n);
+
+    // waveform: one min/max column per pixel
+    const int columns = juce::jmax (1, (int) inner.getWidth());
+    const float midY = inner.getCentreY();
+    const float halfHeight = inner.getHeight() * 0.5f;
+    const float columnWidth = inner.getWidth() / (float) columns;
+
+    g.setColour (juce::Colour (0x18ffffff));
+    g.fillRect (inner.getX(), midY - 0.5f, inner.getWidth(), 1.0f);
+
+    g.setColour (kAccent.withAlpha (0.9f));
+
+    for (int c = 0; c < columns; ++c)
+    {
+        const int s0 = (int) ((juce::int64) c * n / columns);
+        const int s1 = juce::jmax (s0 + 1, (int) ((juce::int64) (c + 1) * n / columns));
+        float lo = 0.0f, hi = 0.0f;
+
+        for (int s = s0; s < s1 && s < n; ++s)
+        {
+            const float v = audio.getSample (0, s);
+            lo = juce::jmin (lo, v);
+            hi = juce::jmax (hi, v);
+        }
+
+        const float top = midY - hi * halfHeight;
+        const float bottom = midY - lo * halfHeight;
+        g.fillRect (juce::Rectangle<float> (inner.getX() + (float) c * columnWidth, top,
+                                            juce::jmax (1.0f, columnWidth),
+                                            juce::jmax (1.0f, bottom - top)));
+    }
+
+    // highlighted slice on top of the waveform
+    const float x0 = inner.getX() + inner.getWidth() * (float) startSample / (float) n;
+    const float x1 = inner.getX() + inner.getWidth() * (float) endSample / (float) n;
+    const juce::Rectangle<float> sliceRect (x0, inner.getY() - 3.0f,
+                                            juce::jmax (4.0f, x1 - x0), inner.getHeight() + 6.0f);
+
+    g.setColour (kAccentHot.withAlpha (0.24f));
+    g.fillRect (sliceRect);
+    g.setColour (kAccentHot);
+    g.drawRect (sliceRect, 1.5f);
+    g.fillRect (juce::Rectangle<float> (sliceRect.getX() - 1.0f, sliceRect.getY(), 2.5f, sliceRect.getHeight()));
+    g.fillRect (juce::Rectangle<float> (sliceRect.getRight() - 1.5f, sliceRect.getY(), 2.5f, sliceRect.getHeight()));
+}
+
+void SyrupCloneAudioProcessorEditor::Waveform::mouseDown (const juce::MouseEvent& e)
+{
+    moveSlice (e, true);
+}
+
+void SyrupCloneAudioProcessorEditor::Waveform::mouseDrag (const juce::MouseEvent& e)
+{
+    moveSlice (e, false);
+}
+
+void SyrupCloneAudioProcessorEditor::Waveform::moveSlice (const juce::MouseEvent& e, bool isMouseDown)
+{
+    const int n = owner.proc.getCapturedAudio().getNumSamples();
+    const int slice = owner.proc.getSliceLengthSamples();
+    const int maxStart = juce::jmax (0, n - slice);
+
+    if (n <= 0 || maxStart <= 0)
+        return;
+
+    const auto inner = getLocalBounds().toFloat().reduced (6.0f, 8.0f);
+    const float fraction = juce::jlimit (0.0f, 1.0f,
+                                         (e.position.x - inner.getX()) / juce::jmax (1.0f, inner.getWidth()));
+    const float mouseSample = fraction * (float) n;
+
+    const float startNorm = juce::jlimit (0.0f, 1.0f, owner.proc.rotary.load());
+    const float startSample = startNorm * (float) maxStart;
+
+    if (isMouseDown)
+    {
+        // Keep the slice where it was grabbed; a click outside it centres it there.
+        if (mouseSample >= startSample && mouseSample <= startSample + (float) slice)
+            grabOffsetSamples = juce::jlimit (0.0f, (float) slice, mouseSample - startSample);
+        else
+            grabOffsetSamples = juce::jmin ((float) slice * 0.5f, (float) maxStart);
+    }
+
+    const float newStart = juce::jlimit (0.0f, (float) maxStart, mouseSample - grabOffsetSamples);
+    owner.setStartNormFromWaveform (newStart / (float) maxStart);
+}
+#endif
+
 //==============================================================================
 SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
@@ -163,7 +278,14 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
     rotaryA.textFromValueFunction = [] (double v) { return juce::String ((int) std::lround (v * 100.0)) + "%"; };
     rotaryA.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
     rotaryA.setValue (proc.rotary.load(), juce::dontSendNotification);
-    rotaryA.onValueChange = [this] { proc.rotary.store ((float) rotaryA.getValue()); };
+    rotaryA.onValueChange = [this]
+    {
+        proc.rotary.store ((float) rotaryA.getValue());
+#if SYRUP_MODE == 1
+        if (waveform != nullptr)
+            waveform->repaint();
+#endif
+    };
     addAndMakeVisible (rotaryA);
 
 #if SYRUP_MODE == 0
@@ -179,6 +301,10 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
     {
         proc.choiceA.store (boxA.getSelectedItemIndex());
         notice.clear();
+#if SYRUP_MODE == 1
+        if (waveform != nullptr)
+            waveform->repaint();   // the slice length follows the grid
+#endif
     };
 
     boxB.onChange = [this]
@@ -190,10 +316,15 @@ SyrupCloneAudioProcessorEditor::SyrupCloneAudioProcessorEditor (SyrupCloneAudioP
     chip = std::make_unique<FileChip> (*this);
     addAndMakeVisible (*chip);
 
+#if SYRUP_MODE == 1
+    waveform = std::make_unique<Waveform> (*this);
+    addAndMakeVisible (*waveform);
+#endif
+
     syncControlsFromProcessor();
     updateStatusText();
 
-    setSize (400, 488);
+    setSize (400, SYRUP_MODE == 1 ? 558 : 488);
     startTimerHz (20);
 }
 
@@ -213,6 +344,11 @@ void SyrupCloneAudioProcessorEditor::syncControlsFromProcessor()
                                    juce::dontSendNotification);
 
     rotaryA.setValue (proc.rotary.load(), juce::dontSendNotification);
+
+#if SYRUP_MODE == 1
+    if (waveform != nullptr)
+        waveform->repaint();
+#endif
 }
 
 void SyrupCloneAudioProcessorEditor::paint (juce::Graphics& g)
@@ -308,7 +444,14 @@ void SyrupCloneAudioProcessorEditor::resized()
     captionRotary = controls.removeFromTop (20).withTrimmedLeft (16);
     rotaryA.setBounds (controls.withTrimmedLeft (16).withTrimmedRight (24).withTrimmedBottom (22));
 
+#if SYRUP_MODE == 1
+    area.removeFromTop (4);
+    waveform->setBounds (area.removeFromTop (66));
+    area.removeFromTop (8);
+#else
     area.removeFromTop (10);
+#endif
+
     renderButton.setBounds (area.removeFromTop (42));
     area.removeFromTop (8);
 
@@ -338,6 +481,9 @@ void SyrupCloneAudioProcessorEditor::timerCallback()
 
 #if SYRUP_MODE == 1
         rotaryA.setValue (proc.rotary.load(), juce::dontSendNotification);
+
+        if (waveform != nullptr)
+            waveform->repaint();
 #endif
         chip->repaint();
     }
@@ -492,6 +638,18 @@ void SyrupCloneAudioProcessorEditor::refreshPlayButton()
     }
 
     repaint (progressArea);
+}
+
+void SyrupCloneAudioProcessorEditor::setStartNormFromWaveform (float norm)
+{
+    const float clamped = juce::jlimit (0.0f, 1.0f, norm);
+    proc.rotary.store (clamped);
+    rotaryA.setValue (clamped, juce::dontSendNotification);
+
+#if SYRUP_MODE == 1
+    if (waveform != nullptr)
+        waveform->repaint();
+#endif
 }
 
 void SyrupCloneAudioProcessorEditor::revealPressed()

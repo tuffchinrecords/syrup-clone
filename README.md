@@ -12,8 +12,10 @@ locked to the project tempo: 1/16, 1/8, 1/4, 1/2, 1 bar, 2 bars or 4 bars.
 One knob sets how big the reverb tail is.
 
 **Syrup Stutter Clone** — takes the loudest word of the capture, snaps it to the
-project grid (1/16 or 1/8) and repeats it 1, 2, 4 or 8 times. The knob moves the
-slice to any other word in the capture.
+project grid (1/16 or 1/8) and repeats it 1, 2, 4 or 8 times. The capture is
+drawn as a waveform with the chosen slice highlighted on top: drag the slice to
+any word you want, and the Word knob moves the same slice as a coarse control.
+The slice length follows the chosen grid.
 
 Both are audio effects (not instruments): put one on a vocal audio track as an
 insert, press **Capture**, play the vocal, press **Stop capture**, then

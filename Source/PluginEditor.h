@@ -35,6 +35,24 @@ private:
         SyrupCloneAudioProcessorEditor& owner;
     };
 
+#if SYRUP_MODE == 1
+    class Waveform final : public juce::Component
+    {
+    public:
+        explicit Waveform (SyrupCloneAudioProcessorEditor& ownerRef) : owner (ownerRef) {}
+
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+
+    private:
+        void moveSlice (const juce::MouseEvent&, bool isMouseDown);
+
+        SyrupCloneAudioProcessorEditor& owner;
+        float grabOffsetSamples = 0.0f;
+    };
+#endif
+
     void timerCallback() override;
     void updateStatusText();
     void syncControlsFromProcessor();
@@ -43,6 +61,7 @@ private:
     void revealPressed();
     void playPressed();
     void refreshPlayButton();
+    void setStartNormFromWaveform (float norm);
 
     SyrupCloneAudioProcessor& proc;
     SyrupLNF lnf;
@@ -55,6 +74,9 @@ private:
     juce::ComboBox boxA, boxB;
     juce::Slider rotaryA;
     std::unique_ptr<FileChip> chip;
+#if SYRUP_MODE == 1
+    std::unique_ptr<Waveform> waveform;
+#endif
 
     juce::Rectangle<int> headerArea, captionA, captionB, captionRotary, progressArea;
     int seenCaptureGeneration = 0;
